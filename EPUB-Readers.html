@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pembaca EPUB</title>
+
+  <!-- JSZip dipakai oleh epub.js untuk membaca isi file EPUB -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/epubjs@0.3.93/dist/epub.min.js"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      font-family: system-ui, sans-serif;
+      background: #fff;
+      color: #222;
+    }
+
+    body.dark {
+      background: #181818;
+      color: #ddd;
+    }
+
+    header,
+    footer {
+      display: flex;
+      gap: 8px;
+      padding: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+    }
+
+    button,
+    label {
+      padding: 8px 12px;
+      border: 1px solid #00d0ff;
+      border-radius: 6px;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      font-size: 14px;
+    }
+
+    main {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+    }
+
+    aside {
+      width: 260px;
+      overflow: auto;
+      padding: 8px;
+      border-right: 1px solid #8884;
+    }
+
+    aside.tutup {
+      display: none;
+    }
+
+    aside button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      border: 0;
+    }
+
+    #viewer {
+      flex: 1;
+      min-width: 0;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <button id="menu">☰ Menu</button>
+    <label>
+      📂 Buka EPUB
+      <input type="file" id="file" accept=".epub" hidden>
+    </label>
+    <button id="simpan">🔖 Bookmark</button>
+    <button id="gelap">🌙 Gelap</button>
+    <button id="reset">🗑️ Reset</button>
+  </header>
+
+  <main>
+    <aside id="panel" class="tutup">
+      <h3>Daftar Isi</h3>
+      <div id="toc">Belum ada file.</div>
+
+      <h3>Bookmark</h3>
+      <div id="daftar">Belum ada bookmark.</div>
+    </aside>
+
+    <div id="viewer"></div>
+  </main>
+
+  <footer>
+    <button id="prev">← Sebelumnya</button>
+    <button id="next">Berikutnya →</button>
+  </footer>
+
+<script>
+  const el = (id) => document.getElementById(id);
+
+  let buku;
+  let tampilan;
+  let kunciBuku;
+  let posisiSekarang;
+
+  // localStorage bisa gagal kalau browser memblokirnya
+  function ambilData(kunci) {
+    try {
+      return JSON.parse(localStorage.getItem(kunci));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function simpanData(kunci, nilai) {
+    try {
+      localStorage.setItem(kunci, JSON.stringify(nilai));
+    } catch (error) {
+      // Abaikan kalau penyimpanan diblokir browser
+    }
+  }
+
+  function perbaruiTema() {
+    const sedangGelap = document.body.classList.contains('dark');
+
+    if (tampilan) {
+      tampilan.themes.override('color', sedangGelap ? '#ddd' : '#222');
+      tampilan.themes.override('background', sedangGelap ? '#181818' : '#fff');
+    }
+  }
+
+  function buatTombol(wadah, teks, tujuan) {
+    const tombol = document.createElement('button');
+    tombol.textContent = teks;
+    tombol.onclick = function () {
+      tampilan.display(tujuan);
+    };
+    wadah.appendChild(tombol);
+  }
+
+  function tampilkanDaftarIsi(items, level = 0) {
+    items.forEach(function (item) {
+      const indent = '\u00a0\u00a0'.repeat(level);
+      buatTombol(el('toc'), indent + item.label.trim(), item.href);
+
+      if (item.subitems) {
+        tampilkanDaftarIsi(item.subitems, level + 1);
+      }
+    });
+  }
+
+  function tampilkanBookmark() {
+    const daftar = ambilData(kunciBuku + ':bm') || [];
+    const wadahBookmark = el('daftar');
+
+    if (daftar.length === 0) {
+      wadahBookmark.textContent = 'Belum ada bookmark.';
+      return;
+    }
+
+    wadahBookmark.textContent = '';
+    daftar.forEach(function (cfi, nomor) {
+      buatTombol(wadahBookmark, 'Bookmark ' + (nomor + 1), cfi);
+    });
+  }
+
+  el('file').onchange = async function (event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    if (buku) {
+      buku.destroy();
+    }
+
+    el('viewer').textContent = '';
+    kunciBuku = 'epub:' + file.name + ':' + file.size;
+
+    // file dibaca langsung dari komputer, tidak dikirim ke server
+    buku = ePub(await file.arrayBuffer());
+    tampilan = buku.renderTo('viewer', {
+      width: '100%',
+      height: '100%'
+    });
+
+    tampilan.on('relocated', function (lokasi) {
+      posisiSekarang = lokasi.start.cfi;
+      simpanData(kunciBuku, posisiSekarang);
+    });
+
+    perbaruiTema();
+    await tampilan.display(ambilData(kunciBuku) || undefined);
+
+    el('toc').textContent = '';
+    const navigasi = await buku.loaded.navigation;
+    tampilkanDaftarIsi(navigasi.toc);
+    tampilkanBookmark();
+  };
+
+  el('menu').onclick = function () {
+    el('panel').classList.toggle('tutup');
+
+    if (tampilan) {
+      tampilan.resize(
+        el('viewer').clientWidth,
+        el('viewer').clientHeight
+      );
+    }
+  };
+
+  el('prev').onclick = function () {
+    if (tampilan) tampilan.prev();
+  };
+
+  el('next').onclick = function () {
+    if (tampilan) tampilan.next();
+  };
+
+  el('gelap').onclick = function () {
+    document.body.classList.toggle('dark');
+    perbaruiTema();
+  };
+
+  el('simpan').onclick = function () {
+    if (!posisiSekarang) return;
+
+    const daftar = ambilData(kunciBuku + ':bm') || [];
+    if (!daftar.includes(posisiSekarang)) {
+      daftar.push(posisiSekarang);
+    }
+
+    simpanData(kunciBuku + ':bm', daftar);
+    tampilkanBookmark();
+  };
+
+  el('reset').onclick = function () {
+    if (!kunciBuku) return;
+
+    const yakin = confirm('Hapus posisi dan bookmark buku ini?');
+    if (!yakin) return;
+
+    try {
+      localStorage.removeItem(kunciBuku);
+      localStorage.removeItem(kunciBuku + ':bm');
+    } catch (error) {
+      // Kalau localStorage diblokir, halaman tetap bisa dibuka ulang
+    }
+
+    location.reload();
+  };
+</script>
+</body>
+</html>
